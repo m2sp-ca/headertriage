@@ -1,0 +1,498 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Email header triage · M2SP</title>
+<meta name="description" content="Paste the headers from a suspicious email and see who really sent it: the return path, the sending IP, and what the receiving server said about SPF, DKIM and DMARC. Runs entirely in your browser.">
+<meta name="color-scheme" content="light">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230b1b2b'/%3E%3Ctext x='16' y='22' font-family='Helvetica,Arial' font-size='17' font-weight='700' fill='%23ffffff' text-anchor='middle'%3EM%3C/text%3E%3C/svg%3E">
+<style>
+  :root{
+    --navy:#0b1b2b;
+    --ink:#0e1726;
+    --muted:#5a6b7d;
+    --line:#dbe2ea;
+    --line-soft:#e8edf3;
+    --bg:#f4f6f9;
+    --card:#ffffff;
+    --blue:#1f6feb;
+    --blue-ink:#0a49b3;
+    --warn:#8a4b00;
+    --warn-bg:#fff5e6;
+    --danger:#a11c1c;
+    --danger-bg:#fdeceb;
+    --ok:#0b6b3a;
+    --ok-bg:#e9f7ef;
+    --info:#1d4f7a;
+    --info-bg:#eef4fb;
+    --radius:10px;
+    --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{
+    overflow-x:hidden;
+    background:var(--bg);
+    color:var(--ink);
+    font-family:var(--sans);
+    font-size:16px;
+    line-height:1.55;
+    -webkit-text-size-adjust:100%;
+  }
+  a{color:var(--blue-ink)}
+  .topbar{background:var(--navy);color:#fff}
+  .topbar .wrap{
+    max-width:1080px;margin:0 auto;padding:14px 20px;
+    display:flex;align-items:center;justify-content:space-between;gap:16px;
+  }
+  .brand{display:flex;align-items:baseline;gap:10px;text-decoration:none;color:#fff}
+  .brand b{font-size:19px;letter-spacing:.14em;font-weight:800}
+  .brand span{font-size:12px;letter-spacing:.16em;text-transform:uppercase;color:#9fb3c8}
+  .topbar a.home{color:#cfdce8;font-size:13px;text-decoration:none;border-bottom:1px solid rgba(207,220,232,.35);padding-bottom:1px}
+  .topbar a.home:hover{color:#fff}
+
+  .wrap{max-width:1080px;margin:0 auto;padding:0 20px}
+  header.intro{padding:34px 0 8px}
+  h1{font-size:clamp(26px,4vw,34px);line-height:1.15;margin:0 0 10px;letter-spacing:-.02em}
+  .lede{margin:0;max-width:64ch;color:var(--muted);font-size:16.5px}
+  .privacy{
+    display:inline-flex;align-items:center;gap:8px;margin-top:16px;max-width:100%;
+    background:#fff;border:1px solid var(--line);border-radius:999px;
+    padding:7px 14px;font-size:13px;color:var(--muted);
+  }
+  .privacy .dot{width:8px;height:8px;border-radius:50%;background:var(--ok);flex:0 0 auto}
+
+  main{padding:22px 0 40px}
+  .grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.05fr);gap:22px;align-items:start}
+  @media (max-width:880px){ .grid{grid-template-columns:minmax(0,1fr)} }
+
+  .card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:20px;min-width:0}
+  .card h2{font-size:13px;letter-spacing:.13em;text-transform:uppercase;color:var(--muted);margin:0 0 14px;font-weight:700}
+
+  label{display:block;font-size:14px;font-weight:600;margin:0 0 6px}
+  label .hint{font-weight:400;color:var(--muted);font-size:13px}
+  textarea{
+    width:100%;font-family:var(--mono);font-size:13px;line-height:1.5;color:var(--ink);
+    background:#fbfcfd;border:1px solid var(--line);border-radius:8px;padding:10px 12px;
+    resize:vertical;min-height:230px;
+  }
+  textarea:focus,input:focus,button:focus-visible{outline:2px solid #9cc2f5;outline-offset:1px}
+  .actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px}
+  @media (min-width:881px){ textarea{min-height:430px} }
+  button{
+    font-family:var(--sans);font-size:14.5px;font-weight:600;border-radius:8px;
+    padding:10px 16px;border:1px solid var(--line);background:#fff;color:var(--ink);cursor:pointer;
+  }
+  button:hover{background:#f7f9fc}
+  button.primary{background:var(--blue);border-color:var(--blue);color:#fff}
+  button.primary:hover{background:#1a63d2}
+  .error{margin-top:12px;font-size:14px;color:var(--danger);background:var(--danger-bg);border:1px solid #f3c9c6;border-radius:8px;padding:9px 12px}
+  .error[hidden]{display:none}
+
+  .empty{color:var(--muted);font-size:14.5px;margin:0}
+  .verdict{display:flex;align-items:flex-start;gap:12px;border-radius:9px;padding:13px 15px;margin:0 0 16px;border:1px solid}
+  .verdict .mark{font-size:18px;line-height:1.2;flex:0 0 auto}
+  .verdict b{display:block;font-size:15.5px;margin-bottom:2px}
+  .verdict p{margin:0;font-size:14px;color:var(--ink)}
+  .verdict.ok{background:var(--ok-bg);border-color:#c3e6d1}
+  .verdict.warn{background:var(--warn-bg);border-color:#f0d9b3}
+  .verdict.fail{background:var(--danger-bg);border-color:#f3c9c6}
+
+  .facts{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px 16px;margin:0 0 18px;padding:0;list-style:none}
+  @media (max-width:520px){ .facts{grid-template-columns:minmax(0,1fr)} }
+  .facts li{min-width:0}
+  .facts .k{display:block;font-size:11.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);font-weight:700}
+  .facts .v{display:block;font-family:var(--mono);font-size:13px;overflow-wrap:anywhere}
+
+  ul.findings{list-style:none;margin:0;padding:0;display:grid;gap:12px}
+  ul.findings li{border:1px solid var(--line);border-radius:9px;padding:12px 14px;min-width:0}
+  ul.findings li.fail{border-color:#f3c9c6;background:#fffafa}
+  ul.findings li.warn{border-color:#f0d9b3;background:#fffdf8}
+  .chip{display:inline-block;font-size:11px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;border-radius:999px;padding:3px 9px;margin-bottom:6px}
+  .chip.fail{background:var(--danger-bg);color:var(--danger)}
+  .chip.warn{background:var(--warn-bg);color:var(--warn)}
+  .chip.ok{background:var(--ok-bg);color:var(--ok)}
+  .chip.info{background:var(--info-bg);color:var(--info)}
+  .finding-title{font-weight:700;font-size:15px;margin:0 0 4px}
+  .finding-detail{margin:0;font-size:14px;color:var(--muted)}
+  .evidence{margin:8px 0 0;font-family:var(--mono);font-size:12.5px;color:#33475b;background:#f7f9fc;border:1px solid var(--line-soft);border-radius:6px;padding:7px 9px;overflow-wrap:anywhere}
+
+  .limits{margin-top:18px;font-size:13.5px;color:var(--muted)}
+  footer{border-top:1px solid var(--line);margin-top:10px}
+  footer .wrap{padding:18px 20px;font-size:13px;color:var(--muted);display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center}
+  footer a{color:var(--muted)}
+</style>
+</head>
+<body>
+<div class="topbar">
+  <div class="wrap">
+    <a class="brand" href="https://m2sp.ca/"><b>M2SP</b><span>Free tools</span></a>
+    <a class="home" href="https://m2sp.ca/tools/">All free tools</a>
+  </div>
+</div>
+
+<div class="wrap">
+  <header class="intro">
+    <h1>Email header triage</h1>
+    <p class="lede">Paste the full headers from an email you are not sure about. It shows the address that actually sent it, the sending server, and what your mail provider said about SPF, DKIM and DMARC, then lists what does not line up.</p>
+    <p class="privacy"><span class="dot" aria-hidden="true"></span>Everything is read in this browser tab. Nothing is uploaded.</p>
+  </header>
+
+  <main>
+    <div class="grid">
+      <section class="card" aria-labelledby="pastehead">
+        <h2 id="pastehead">Headers</h2>
+        <label for="headers">Paste the full header block <span class="hint">(in Outlook: Message &rsaquo; View &rsaquo; Message details. In Gmail: the three dots &rsaquo; Show original)</span></label>
+        <textarea id="headers" spellcheck="false" placeholder="Received: from mail.example.net (mail.example.net [203.0.113.10])&#10;  by mx.yourprovider.com with ESMTPS id abc123&#10;From: &quot;Billing&quot; &lt;billing@example.net&gt;&#10;Return-Path: &lt;bounce@other-host.example&gt;&#10;Authentication-Results: mx.yourprovider.com; spf=pass smtp.mailfrom=other-host.example; dkim=none; dmarc=fail"></textarea>
+        <div class="actions">
+          <button class="primary" id="check" type="button">Check headers</button>
+          <button id="example" type="button">Load an example</button>
+          <button id="clear" type="button">Clear</button>
+        </div>
+        <p class="error" id="error" hidden></p>
+      </section>
+
+      <section class="card" aria-labelledby="resulthead">
+        <h2 id="resulthead">What the headers say</h2>
+        <div id="results" aria-live="polite">
+          <p class="empty">Paste headers and press Check headers. Nothing leaves this page.</p>
+        </div>
+        <p class="limits">This reads only the headers you paste. It does not query DNS, open links, or look at attachments, so a clean result is not proof that an email is genuine.</p>
+      </section>
+    </div>
+  </main>
+</div>
+
+<footer>
+  <div class="wrap">
+    <span>Built by M2SP, Toronto.</span>
+    <a href="https://m2sp.ca/tools/">More free tools</a>
+    <span>Licensed under Apache 2.0</span>
+  </div>
+</footer>
+
+<script>
+(function () {
+  "use strict";
+
+  var EXAMPLE = [
+    "Return-Path: <bounce@mailer-relay.example>",
+    "Received: from mailer-relay.example (mailer-relay.example [203.0.113.44])",
+    "  by mx.recipient-example.com with ESMTPS id 4Xy2ab9",
+    "  for <accounts@recipient-example.com>; Mon, 29 Dec 2026 03:14:07 +0000",
+    "Received: from smtp.mailer-relay.example (unknown [198.51.100.9])",
+    "  by mailer-relay.example with ESMTP id 81f2c; Mon, 29 Dec 2026 03:14:05 +0000",
+    "Authentication-Results: mx.recipient-example.com;",
+    "  spf=pass smtp.mailfrom=mailer-relay.example;",
+    "  dkim=none (no signature);",
+    "  dmarc=fail header.from=recipient-example.com",
+    "From: \"Accounts - recipient-example.com\" <accounts@recipient-example.com>",
+    "Reply-To: <accounts@recipient-example.com.support-desk.example>",
+    "To: accounts@recipient-example.com",
+    "Subject: Invoice 4482 is overdue - action required",
+    "Date: Mon, 29 Dec 2026 03:14:07 +0000",
+    "Message-ID: <20261229031407.81f2c@mailer-relay.example>",
+    "MIME-Version: 1.0",
+    "Content-Type: text/html; charset=\"utf-8\""
+  ].join("\n");
+
+  var elHeaders = document.getElementById("headers");
+  var elResults = document.getElementById("results");
+  var elError = document.getElementById("error");
+
+  function parseHeaders(text) {
+    var lines = String(text).replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n");
+    var flat = [];
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i];
+      if (!line.trim()) continue;
+      if (/^[ \t]/.test(line) && flat.length) {
+        flat[flat.length - 1] += " " + line.trim();
+      } else {
+        flat.push(line);
+      }
+    }
+    var map = {};
+    var order = [];
+    for (var j = 0; j < flat.length; j++) {
+      var m = flat[j].match(/^([A-Za-z0-9-]+):\s*(.*)$/);
+      if (!m) continue;
+      var name = m[1].toLowerCase();
+      var value = m[2].trim();
+      if (!map[name]) { map[name] = []; order.push(name); }
+      map[name].push(value);
+    }
+    return { map: map, order: order, count: flat.length };
+  }
+
+  function first(h, name) {
+    return h.map[name] && h.map[name].length ? h.map[name][0] : "";
+  }
+
+  function addressDomain(value) {
+    if (!value) return "";
+    var m = String(value).match(/[A-Za-z0-9._%+\-']+@([A-Za-z0-9.\-]+\.[A-Za-z]{2,})/);
+    return m ? m[1].toLowerCase().replace(/\.$/, "") : "";
+  }
+
+  function displayName(value) {
+    if (!value) return "";
+    var m = String(value).match(/^\s*"?([^"<]*?)"?\s*</);
+    return m ? m[1].trim() : "";
+  }
+
+  function addressOf(value) {
+    if (!value) return "";
+    var m = String(value).match(/[A-Za-z0-9._%+\-']+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}/);
+    return m ? m[0].toLowerCase() : "";
+  }
+
+  function domainOfHost(host) {
+    if (!host) return "";
+    var h = String(host).toLowerCase().replace(/[\[\]]/g, "").trim();
+    if (/^\d+\.\d+\.\d+\.\d+$/.test(h)) return h;
+    var parts = h.split(".");
+    return parts.length > 2 ? parts.slice(-2).join(".") : h;
+  }
+
+  function parseAuthResults(h) {
+    var out = { spf: "", dkim: "", dmarc: "", source: "" };
+    var list = h.map["authentication-results"] || [];
+    if (!list.length) return out;
+    var chosen = null;
+    for (var i = 0; i < list.length; i++) {
+      if (/dmarc\s*=/i.test(list[i])) { chosen = list[i]; break; }
+    }
+    if (!chosen) chosen = list[0];
+    out.source = chosen;
+    var spf = chosen.match(/spf\s*=\s*([a-z]+)/i);
+    var dkim = chosen.match(/dkim\s*=\s*([a-z]+)/i);
+    var dmarc = chosen.match(/dmarc\s*=\s*([a-z]+)/i);
+    if (spf) out.spf = spf[1].toLowerCase();
+    if (dkim) out.dkim = dkim[1].toLowerCase();
+    if (dmarc) out.dmarc = dmarc[1].toLowerCase();
+    return out;
+  }
+
+  function sendingIp(h) {
+    var rec = h.map["received"] || [];
+    for (var i = 0; i < rec.length; i++) {
+      var m = rec[i].match(/\[(\d{1,3}(?:\.\d{1,3}){3})\]/);
+      if (m) return m[1];
+    }
+    return "";
+  }
+
+  function receivedHops(h) {
+    return (h.map["received"] || []).length;
+  }
+
+  function analyse(text) {
+    var h = parseHeaders(text);
+    if (!h.count) return { empty: true };
+    var findings = [];
+    var from = first(h, "from");
+    var fromDomain = addressDomain(from);
+    var fromAddr = addressOf(from);
+    var returnPath = first(h, "return-path");
+    var replyTo = first(h, "reply-to");
+    var messageId = first(h, "message-id");
+    var date = first(h, "date");
+    var auth = parseAuthResults(h);
+
+    if (!from) {
+      findings.push({
+        level: "fail",
+        title: "There is no From header",
+        detail: "Either this is not a header block, or the paste was cut off. Copy the whole block, starting at the first Received line.",
+        evidence: ""
+      });
+      return { findings: findings, facts: [], headerCount: h.count };
+    }
+
+    var name = displayName(from);
+    if (/@/.test(name) && addressOf(name) && addressOf(name) !== fromAddr) {
+      findings.push({
+        level: "fail",
+        title: "The display name is a different email address",
+        detail: "The name shown in the inbox is itself an address that is not the real sender. This is the most common way a fake email looks familiar.",
+        evidence: "From: " + from
+      });
+    }
+
+    if (auth.dmarc) {
+      if (auth.dmarc === "fail") {
+        findings.push({
+          level: "fail",
+          title: "DMARC failed",
+          detail: "Your provider checked the From domain against its published policy and the message did not match. Either the sender is not who they claim, or their mail is misconfigured.",
+          evidence: auth.source
+        });
+      } else if (auth.dmarc === "pass") {
+        findings.push({ level: "ok", title: "DMARC passed", detail: "The From domain matched its published policy.", evidence: auth.source });
+      } else {
+        findings.push({ level: "warn", title: "DMARC result: " + auth.dmarc, detail: "The provider did not record a clean pass. Treat the sender with care until you have another reason to trust it.", evidence: auth.source });
+      }
+    } else {
+      findings.push({
+        level: "warn",
+        title: "No DMARC result in the headers",
+        detail: "Either your provider did not record one, or the paste does not include the Authentication-Results line. Without it you cannot tell from the headers alone whether the From domain was verified.",
+        evidence: ""
+      });
+    }
+
+    if (auth.spf === "fail") {
+      findings.push({ level: "fail", title: "SPF failed", detail: "The server that sent this message is not allowed to send for the envelope domain.", evidence: auth.source });
+    } else if (auth.spf === "pass") {
+      findings.push({ level: "ok", title: "SPF passed", detail: "The sending server is listed as allowed for the envelope domain.", evidence: auth.source });
+    }
+
+    if (auth.dkim === "fail") {
+      findings.push({ level: "fail", title: "DKIM failed", detail: "The signature did not verify, so the message may have been changed after it was sent.", evidence: auth.source });
+    } else if (auth.dkim === "pass") {
+      findings.push({ level: "ok", title: "DKIM passed", detail: "The message carries a signature that verified against the sending domain.", evidence: auth.source });
+    } else if (auth.dkim === "none" || auth.dkim === "") {
+      findings.push({ level: "info", title: "No DKIM signature", detail: "Nothing was signed. That is not proof of anything by itself, but combined with a DMARC failure it is worth treating as unverified.", evidence: auth.source });
+    }
+
+    var rpDomain = addressDomain(returnPath);
+    if (rpDomain && fromDomain && rpDomain !== fromDomain) {
+      findings.push({
+        level: "warn",
+        title: "The envelope sender is a different domain",
+        detail: "The address the mail actually came from (" + rpDomain + ") is not the address shown in the inbox (" + fromDomain + "). Bulk senders and mailing lists do this legitimately; fakes do it too.",
+        evidence: "Return-Path: " + returnPath
+      });
+    }
+
+    var replyDomain = addressDomain(replyTo);
+    if (replyDomain && fromDomain && replyDomain !== fromDomain) {
+      findings.push({
+        level: "fail",
+        title: "Replies would go to a different domain",
+        detail: "If you hit reply, the message goes to " + replyDomain + " rather than " + fromDomain + ". On an invoice or a payment request, stop and check by phone.",
+        evidence: "Reply-To: " + replyTo
+      });
+    }
+
+    var midDomain = addressDomain(messageId);
+    if (midDomain && fromDomain && domainOfHost(midDomain) !== domainOfHost(fromDomain)) {
+      findings.push({
+        level: "info",
+        title: "The message ID belongs to a different domain",
+        detail: "The ID was issued by " + midDomain + ". Common for senders who use a mailing platform, so this is context rather than a verdict.",
+        evidence: "Message-ID: " + messageId
+      });
+    }
+
+    if (date) {
+      var when = Date.parse(date.replace(/\s*\([^)]*\)\s*$/, ""));
+      if (!isNaN(when)) {
+        var skewDays = (Date.now() - when) / 86400000;
+        if (skewDays < -1) {
+          findings.push({ level: "warn", title: "The date is in the future", detail: "The message claims to have been sent after now, which usually means a misconfigured sender or a forged date.", evidence: "Date: " + date });
+        } else if (skewDays > 30) {
+          findings.push({ level: "info", title: "The date is more than a month old", detail: "Either this is an old message, or the date was set by hand.", evidence: "Date: " + date });
+        }
+      }
+    } else {
+      findings.push({ level: "info", title: "No Date header", detail: "Real mail from any normal provider carries one.", evidence: "" });
+    }
+
+    var hops = receivedHops(h);
+    if (!hops) {
+      findings.push({ level: "warn", title: "No Received headers", detail: "Every message that travels between mail servers picks one up. None here means the paste is incomplete or the message was handed over locally.", evidence: "" });
+    }
+
+    var facts = [
+      ["From domain", fromDomain || "not found"],
+      ["Return-Path domain", rpDomain || "not present"],
+      ["Reply-To domain", replyDomain || "same as From"],
+      ["Sending IP", sendingIp(h) || "not in these headers"],
+      ["Hops", hops ? String(hops) : "0"]
+    ];
+
+    return { findings: findings, facts: facts, headerCount: h.count };
+  }
+
+  function render(result) {
+    if (result.empty) {
+      elResults.innerHTML = '<p class="empty">Nothing to read yet. Paste the header block above.</p>';
+      return;
+    }
+    var fails = result.findings.filter(function (f) { return f.level === "fail"; }).length;
+    var warns = result.findings.filter(function (f) { return f.level === "warn"; }).length;
+    var state = fails ? "fail" : (warns ? "warn" : "ok");
+    var mark = fails ? "!" : (warns ? "!" : "\u2713");
+    var headline, line;
+    if (fails) {
+      headline = fails + (fails === 1 ? " thing to stop on" : " things to stop on");
+      line = "At least one check failed. Do not act on this email until you have confirmed it another way.";
+    } else if (warns) {
+      headline = warns + (warns === 1 ? " thing to check" : " things to check");
+      line = "Nothing failed outright, but these are worth a second look before you reply or pay anything.";
+    } else {
+      headline = "Nothing obvious in these headers";
+      line = "No failures and no mismatches found. That still is not proof the sender is genuine.";
+    }
+
+    var html = '<div class="verdict ' + state + '"><span class="mark" aria-hidden="true">' + mark + '</span><div><b>' + headline + '</b><p>' + line + '</p></div></div>';
+    html += '<ul class="facts">';
+    for (var i = 0; i < result.facts.length; i++) {
+      html += '<li><span class="k">' + escapeHtml(result.facts[i][0]) + '</span><span class="v">' + escapeHtml(result.facts[i][1]) + '</span></li>';
+    }
+    html += "</ul><ul class=\"findings\">";
+    var order = { fail: 0, warn: 1, info: 2, ok: 3 };
+    var sorted = result.findings.slice().sort(function (a, b) { return order[a.level] - order[b.level]; });
+    for (var k = 0; k < sorted.length; k++) {
+      var f = sorted[k];
+      html += '<li class="' + f.level + '">';
+      html += '<span class="chip ' + f.level + '">' + (f.level === "ok" ? "pass" : f.level) + "</span>";
+      html += '<p class="finding-title">' + escapeHtml(f.title) + "</p>";
+      html += '<p class="finding-detail">' + escapeHtml(f.detail) + "</p>";
+      if (f.evidence) html += '<p class="evidence">' + escapeHtml(f.evidence) + "</p>";
+      html += "</li>";
+    }
+    html += "</ul>";
+    elResults.innerHTML = html;
+  }
+
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  }
+
+  function check() {
+    var text = elHeaders.value || "";
+    if (!text.trim()) {
+      elError.hidden = false;
+      elError.textContent = "Paste a header block first, or press Load an example to see how it works.";
+      return;
+    }
+    elError.hidden = true;
+    try {
+      render(analyse(text));
+    } catch (err) {
+      elResults.innerHTML = '<p class="empty">These headers could not be read. Check that you pasted the full block, starting at the first Received line.</p>';
+    }
+  }
+
+  document.getElementById("check").addEventListener("click", check);
+  document.getElementById("example").addEventListener("click", function () {
+    elHeaders.value = EXAMPLE;
+    elError.hidden = true;
+    check();
+  });
+  document.getElementById("clear").addEventListener("click", function () {
+    elHeaders.value = "";
+    elError.hidden = true;
+    elResults.innerHTML = '<p class="empty">Paste headers and press Check headers. Nothing leaves this page.</p>';
+  });
+})();
+</script>
+</body>
+</html>

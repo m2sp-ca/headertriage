@@ -2,6 +2,8 @@
 
 A single page that reads the headers of a suspicious email and shows what they actually say: the envelope sender, the reply address, the sending IP, how many servers handled it, and what the receiving server recorded for SPF, DKIM and DMARC. Then it lists what does not line up.
 
+**Live: https://m2sp-ca.github.io/headertriage/**
+
 Free, no account, no backend. The headers are read in the browser and nothing is uploaded.
 
 ## What it checks
